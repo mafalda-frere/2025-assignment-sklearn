@@ -48,6 +48,7 @@ from sklearn.metrics.pairwise import pairwise_distances
 
 to compute distances between 2 sets of samples.
 """
+
 import numpy as np
 import pandas as pd
 
@@ -59,6 +60,8 @@ from sklearn.model_selection import BaseCrossValidator
 from sklearn.utils.validation import check_is_fitted
 from sklearn.utils.validation import validate_data
 from sklearn.metrics.pairwise import pairwise_distances
+from sklearn.utils.multiclass import type_of_target
+from pandas.api.types import is_datetime64_any_dtype as is_datetime
 
 
 class KNearestNeighbors(ClassifierMixin, BaseEstimator):
@@ -82,6 +85,15 @@ class KNearestNeighbors(ClassifierMixin, BaseEstimator):
         self : instance of KNearestNeighbors
             The current instance of the classifier
         """
+        X, y = validate_data(self, X, y)
+
+        if type_of_target(y) == "continuous":
+            raise ValueError("continuous target not supported")
+
+        self.X_ = X
+        self.y_ = y
+        self.classes_ = np.unique(y)
+
         return self
 
     def predict(self, X):
@@ -97,7 +109,20 @@ class KNearestNeighbors(ClassifierMixin, BaseEstimator):
         y : ndarray, shape (n_test_samples,)
             Predicted class labels for each test data sample.
         """
-        y_pred = np.zeros(X.shape[0])
+        check_is_fitted(self)
+        X = validate_data(self, X, reset=False)
+
+        distance_matrix = pairwise_distances(X, self.X_, metric="euclidean")
+        neighbors = np.argsort(distance_matrix, axis=1)
+        nearest = neighbors[:, : self.n_neighbors]
+        labels = self.y_[nearest]
+
+        y_pred = np.empty(labels.shape[0], dtype=self.y_.dtype)
+
+        for i in range(labels.shape[0]):
+            values, counts = np.unique(labels[i], return_counts=True)
+            y_pred[i] = values[counts.argmax()]
+
         return y_pred
 
     def score(self, X, y):
@@ -115,7 +140,12 @@ class KNearestNeighbors(ClassifierMixin, BaseEstimator):
         score : float
             Accuracy of the model computed for the (X, y) pairs.
         """
-        return 0.
+        check_is_fitted(self)
+        X, y = validate_data(self, X, y, reset=False)
+
+        accuracy = np.mean(self.predict(X) == y)
+
+        return accuracy
 
 
 class MonthlySplit(BaseCrossValidator):
@@ -134,7 +164,7 @@ class MonthlySplit(BaseCrossValidator):
         To use the index as column just set `time_col` to `'index'`.
     """
 
-    def __init__(self, time_col='index'):  # noqa: D107
+    def __init__(self, time_col="index"):  # noqa: D107
         self.time_col = time_col
 
     def get_n_splits(self, X, y=None, groups=None):
@@ -155,7 +185,19 @@ class MonthlySplit(BaseCrossValidator):
         n_splits : int
             The number of splits.
         """
-        return 0
+
+        if self.time_col == "index":
+            time = pd.Series(X.index, index=X.index)
+        else:
+            time = X[self.time_col]
+
+        if not is_datetime(time):
+            raise ValueError("time_col must be datetime")
+
+        n_months = time.dt.to_period("M").nunique()
+        n_splits = n_months - 1
+
+        return n_splits
 
     def split(self, X, y, groups=None):
         """Generate indices to split data into training and test set.
@@ -178,11 +220,27 @@ class MonthlySplit(BaseCrossValidator):
             The testing set indices for that split.
         """
 
+        if self.time_col == "index":
+            time = pd.Series(X.index, index=X.index)
+        else:
+            time = X[self.time_col]
+
         n_samples = X.shape[0]
         n_splits = self.get_n_splits(X, y, groups)
+
+        month_year = time.dt.to_period("M")
+        sorted_unique_months = month_year.sort_values().unique()
+
         for i in range(n_splits):
-            idx_train = range(n_samples)
-            idx_test = range(n_samples)
-            yield (
-                idx_train, idx_test
-            )
+            idx_train = [
+                k
+                for k in range(n_samples)
+                if month_year.iloc[k] == sorted_unique_months[i]
+            ]
+            idx_test = [
+                k
+                for k in range(n_samples)
+                if month_year.iloc[k] == sorted_unique_months[i + 1]
+            ]
+
+            yield (idx_train, idx_test)
