@@ -185,7 +185,6 @@ class MonthlySplit(BaseCrossValidator):
         n_splits : int
             The number of splits.
         """
-
         if self.time_col == "index":
             time = pd.Series(X.index, index=X.index)
         else:
@@ -219,7 +218,6 @@ class MonthlySplit(BaseCrossValidator):
         idx_test : ndarray
             The testing set indices for that split.
         """
-
         if self.time_col == "index":
             time = pd.Series(X.index, index=X.index)
         else:
